@@ -1,3 +1,4 @@
+
 name: CI Pipeline
 
 on:
@@ -25,78 +26,18 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Running Tests
+      - name: Run Tests
         run: npm test
 
-      - name: Debug OIDC claims
-        run: |
-          ID_TOKEN=$(curl -sS \
-            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" \
-            | jq -r '.value')
-
-          export ID_TOKEN
-
-          python3 - <<'PY'
-          import os
-          import json
-          import base64
-
-          payload = os.environ["ID_TOKEN"].split(".")[1]
-          payload += "=" * (-len(payload) % 4)
-
-          claims = json.loads(base64.urlsafe_b64decode(payload))
-
-          keys = [
-              "iss",
-              "aud",
-              "sub",
-              "repository",
-              "repository_id",
-              "repository_owner",
-              "repository_owner_id",
-              "ref"
-          ]
-
-          print(json.dumps(
-              {key: claims.get(key) for key in keys},
-              indent=2
-          ))
-          PY
-
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
-
-      - name: Login to Amazon ECR
-        uses: aws-actions/amazon-ecr-login@v2
-
       - name: Build Docker image
-        env:
-          ECR_REPOSITORY_URI: ${{ vars.ECR_REPOSITORY_URI }}
-        run: |
-          docker build \
-            -t $ECR_REPOSITORY_URI:$GITHUB_SHA \
-            -t $ECR_REPOSITORY_URI:latest \
-            .
-
-      - name: Push Docker images to ECR
-        env:
-          ECR_REPOSITORY_URI: ${{ vars.ECR_REPOSITORY_URI }}
-        run: |
-          docker push $ECR_REPOSITORY_URI:$GITHUB_SHA
-          docker push $ECR_REPOSITORY_URI:latest
+        run: docker build -t devops-node-app:test .
 
       - name: Test Docker container
-        env:
-          ECR_REPOSITORY_URI: ${{ vars.ECR_REPOSITORY_URI }}
         run: |
           docker run -d \
             --name ci-smoke-test \
             -p 3000:3000 \
-            $ECR_REPOSITORY_URI:$GITHUB_SHA
+            devops-node-app:test
 
           trap 'docker rm -f ci-smoke-test' EXIT
 
@@ -120,3 +61,22 @@ jobs:
           done
 
           echo "Container health check passed"
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Push Docker images to ECR
+        env:
+          ECR_REPOSITORY_URI: ${{ vars.ECR_REPOSITORY_URI }}
+        run: |
+          docker tag devops-node-app:test $ECR_REPOSITORY_URI:$GITHUB_SHA
+          docker tag devops-node-app:test $ECR_REPOSITORY_URI:latest
+
+          docker push $ECR_REPOSITORY_URI:$GITHUB_SHA
+          docker push $ECR_REPOSITORY_URI:latest
